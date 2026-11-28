@@ -1,3 +1,4 @@
+import base64
 import concurrent.futures
 import html
 import json
@@ -18,8 +19,9 @@ SOURCES = [
 
 TOP_N = 3
 MAX_CHECK = 300
-WORKERS = 10  # Количество параллельных проверок
+WORKERS = 10
 BASE_PORT = 20800
+MAX_MS = 400  # максимальный пинг в мс
 
 
 def fetch(url):
@@ -33,6 +35,14 @@ def fetch(url):
 def clean(line):
     line = html.unescape(line.strip())
     return re.sub(r"\s*\|\s*[\d.]+\s*ms\s*$", "", line).strip()
+
+
+def is_spam(link):
+    upper = link.upper()
+    for m in ("TELEGRAM", "WANGCAI", "MARAMBASHI", "PUB", "FREE", "TEST", "CELEGRAM"):
+        if m in upper:
+            return True
+    return False
 
 
 def build_outbound(link):
@@ -198,8 +208,9 @@ def main():
             if not line.startswith("vless://"):
                 continue
             base = line.split("#", 1)[0]
-            # Отсеиваем только обрезанные ссылки с многоточием в параметрах
             if "..." in base:
+                continue
+            if is_spam(line):
                 continue
             try:
                 u = urlparse(base)
@@ -221,15 +232,17 @@ def main():
                 t, l = res
                 good.append((t, l))
                 tag = unquote(l.split("#", 1)[-1]) if "#" in l else "no-tag"
-                print(f"OK {t:.2f}s | {tag[:35]}")
+                print(f"OK {t*1000:.0f}ms | {tag[:35]}")
 
     good.sort(key=lambda x: x[0])
-    best = [l for _, l in good[:TOP_N]]
+    best = [l for t, l in good[:TOP_N] if t * 1000 <= MAX_MS]
+    
+    payload = "\n".join(best)
     with open("sub.txt", "w", encoding="utf-8") as f:
-        f.write("\n".join(best) + "\n")
+        f.write(base64.b64encode(payload.encode()).decode())
+    
     print(f"Рабочих найдено: {len(good)}. Сохранено лучших: {len(best)}")
 
 
 if __name__ == "__main__":
     main()
-    
