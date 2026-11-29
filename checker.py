@@ -29,7 +29,12 @@ EXCLUDE = {"US"}   # страны, которые не нужны (с ранне
 MAX_TOTAL = None   # лимит серверов в подписке; None = без лимита, брать все быстрые
 RECHECK_ROUNDS = 2  # сколько раз перепроверять отобранные серверы (0 = выключить)
 RECHECK_DELAY = 20  # пауза перед каждой перепроверкой, сек
-FLAGS = {"NL": "🇳🇱", "DE": "🇩🇪"}
+
+def flag_of(cc):
+    """Флаг-эмодзи для любого двухбуквенного кода страны (NL -> 🇳🇱); для '??' — глобус."""
+    if len(cc) == 2 and cc.isalpha() and cc.isupper():
+        return "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in cc)
+    return "🌐"
 
 
 def fetch(url):
@@ -238,8 +243,7 @@ def check_worker(args):
 
 def rename(link, country, ping_ms):
     base = link.split("#", 1)[0]
-    flag = FLAGS.get(country, "🌐")
-    return f"{base}#{quote(f'{flag} {country} {ping_ms:.0f}ms')}"
+    return f"{base}#{quote(f'{flag_of(country)} {country} {ping_ms:.0f}ms')}"
 
 
 def recheck(cands):
@@ -332,4 +336,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-        
+    
