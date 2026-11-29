@@ -27,6 +27,8 @@ MAX_MS = 400       # максимальный пинг в мс
 REQUIRED = ["NL", "DE"]  # обязательные страны (Нидерланды, Германия)
 EXCLUDE = {"US"}   # страны, которые не нужны (с раннера GitHub они кажутся быстрыми)
 MAX_TOTAL = None   # лимит серверов в подписке; None = без лимита, брать все быстрые
+RECHECK_ROUNDS = 2  # сколько раз перепроверять отобранные серверы (0 = выключить)
+RECHECK_DELAY = 20  # пауза перед каждой перепроверкой, сек
 FLAGS = {"NL": "🇳🇱", "DE": "🇩🇪"}
 
 
@@ -240,6 +242,25 @@ def rename(link, country, ping_ms):
     return f"{base}#{quote(f'{flag} {country} {ping_ms:.0f}ms')}"
 
 
+def recheck(cands):
+    """Оставляет только серверы, которые отвечают каждый раз: если на перепроверке
+    сервер ответил (пусть с другим пингом, лучше или хуже) — он остаётся, если не ответил
+    совсем — убирается. Пинг в названии берётся из первой проверки."""
+    for rnd in range(1, RECHECK_ROUNDS + 1):
+        if not cands:
+            break
+        time.sleep(RECHECK_DELAY)
+        batch = [(i, c[2]) for i, c in enumerate(cands)]
+        kept = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as executor:
+            for old, res in zip(cands, executor.map(check_worker, batch)):
+                if res is not None and res[1] == old[1]:
+                    kept.append(old)
+        print(f"Перепроверка {rnd}/{RECHECK_ROUNDS}: осталось {len(kept)} из {len(cands)}")
+        cands = kept
+    return cands
+
+
 def main():
     links, seen = [], set()
     for s in SOURCES:
@@ -276,10 +297,19 @@ def main():
     fast = [g for g in good if g[0] <= MAX_MS]
     print(f"Рабочих: {len(good)}, из них <= {MAX_MS}ms: {len(fast)}")
 
-    fast = [g for g in fast if g[1] not in EXCLUDE]
+    first_pass = [g for g in fast if g[1] not in EXCLUDE]
+    fast = recheck(first_pass) if RECHECK_ROUNDS else first_pass
+
     for cc in REQUIRED:
         if not any(g[1] == cc for g in fast):
-            print(f"ВНИМАНИЕ: нет рабочего сервера {cc} с пингом <= {MAX_MS}ms")
+            # стабильных нет: берём лучший из первой проверки, чтобы страна не пропала
+            spare = [g for g in first_pass if g[1] == cc]
+            if spare:
+                fast.append(spare[0])
+                print(f"ВНИМАНИЕ: нет стабильного сервера {cc}, взят лучший из первой проверки")
+            else:
+                print(f"ВНИМАНИЕ: нет рабочего сервера {cc} с пингом <= {MAX_MS}ms")
+    fast.sort(key=lambda x: x[0])
 
     best = fast  # уже отсортированы по пингу, все быстрые без исключённых стран
     if MAX_TOTAL:
@@ -302,4 +332,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
+        
