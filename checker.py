@@ -25,7 +25,8 @@ WORKERS = 30
 BASE_PORT = 20800
 MAX_MS = 400       # максимальный пинг в мс
 REQUIRED = ["NL", "DE"]  # обязательные страны (Нидерланды, Германия)
-EXTRA_N = 3        # сколько ещё лучших серверов добавить сверху (любая страна)
+EXCLUDE = {"US"}   # страны, которые не нужны (с раннера GitHub они кажутся быстрыми)
+MAX_TOTAL = None   # лимит серверов в подписке; None = без лимита, брать все быстрые
 FLAGS = {"NL": "🇳🇱", "DE": "🇩🇪"}
 
 
@@ -275,22 +276,18 @@ def main():
     fast = [g for g in good if g[0] <= MAX_MS]
     print(f"Рабочих: {len(good)}, из них <= {MAX_MS}ms: {len(fast)}")
 
-    best, used = [], set()
-    # 1) обязательные: лучший сервер из каждой нужной страны
+    fast = [g for g in fast if g[1] not in EXCLUDE]
     for cc in REQUIRED:
-        cand = [g for g in fast if g[1] == cc]
-        if cand:
-            best.append(cand[0])
-            used.add(cand[0][2])
-        else:
+        if not any(g[1] == cc for g in fast):
             print(f"ВНИМАНИЕ: нет рабочего сервера {cc} с пингом <= {MAX_MS}ms")
-    # 2) остальные лучшие по пингу
-    for g in fast:
-        if len([b for b in best if b[1] not in REQUIRED]) >= EXTRA_N:
-            break
-        if g[2] not in used:
-            best.append(g)
-            used.add(g[2])
+
+    best = fast  # уже отсортированы по пингу, все быстрые без исключённых стран
+    if MAX_TOTAL:
+        # при лимите обязательные страны всегда попадают в подписку
+        must = [next(g for g in fast if g[1] == cc) for cc in REQUIRED
+                if any(g[1] == cc for g in fast)]
+        rest = [g for g in fast if g not in must]
+        best = must + rest[:max(0, MAX_TOTAL - len(must))]
 
     if not best:
         print("Ничего не найдено — оставляю прошлый sub.txt без изменений")
