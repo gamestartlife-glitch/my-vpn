@@ -3,11 +3,14 @@ import concurrent.futures
 import html
 import json
 import os
+import random
 import re
+import socket
+import statistics
 import subprocess
 import time
 import urllib.request
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 SOURCES = [
     "https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/githubmirror/clean/vless.txt",
@@ -17,11 +20,13 @@ SOURCES = [
     "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt",
 ]
 
-TOP_N = 3
-MAX_CHECK = 300
-WORKERS = 10
+MAX_CHECK = 1500   # сколько ключей проверять максимум
+WORKERS = 30
 BASE_PORT = 20800
-MAX_MS = 400  # максимальный пинг в мс
+MAX_MS = 400       # максимальный пинг в мс
+REQUIRED = ["NL", "DE"]  # обязательные страны (Нидерланды, Германия)
+EXTRA_N = 3        # сколько ещё лучших серверов добавить сверху (любая страна)
+FLAGS = {"NL": "🇳🇱", "DE": "🇩🇪"}
 
 
 def fetch(url):
@@ -143,7 +148,49 @@ def build_outbound(link):
     }
 
 
+def wait_port(port, timeout=4.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+            return True
+        except OSError:
+            time.sleep(0.1)
+    return False
+
+
+def curl_proxy(port, url, repeat=1, timeout=8):
+    """Один процесс curl, одно соединение (keep-alive), repeat запросов подряд.
+    Возвращает (тело первого ответа, [время каждого запроса в сек])."""
+    out_file = f"body_{port}.txt"
+    cmd = [
+        "curl", "-x", f"socks5h://127.0.0.1:{port}", "-m", str(timeout), "-s",
+        "-o", out_file, "-w", "%{http_code} %{time_total}\n",
+    ]
+    for i in range(repeat):
+        if i:
+            cmd.append("--next")
+            cmd += ["-x", f"socks5h://127.0.0.1:{port}", "-m", str(timeout), "-s",
+                    "-o", "/dev/null", "-w", "%{http_code} %{time_total}\n"]
+        cmd.append(url)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout * repeat + 2)
+        body = open(out_file, encoding="utf-8", errors="ignore").read() if os.path.exists(out_file) else ""
+    except Exception:
+        return "", []
+    finally:
+        if os.path.exists(out_file):
+            os.remove(out_file)
+    times = []
+    for ln in r.stdout.splitlines():
+        p = ln.split()
+        if len(p) == 2 and p[0] == "200":
+            times.append(float(p[1]))
+    return body, times
+
+
 def check_worker(args):
+    """Возвращает (пинг_мс, страна, ссылка) или None."""
     idx, link = args
     ob = build_outbound(link)
     if not ob:
@@ -159,36 +206,23 @@ def check_worker(args):
     with open(cfg_file, "w", encoding="utf-8") as f:
         json.dump(cfg, f)
 
-    p = subprocess.Popen(
-        ["./xray", "run", "-c", cfg_file],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    p = subprocess.Popen(["./xray", "run", "-c", cfg_file],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        time.sleep(0.6)
-        r = subprocess.run(
-            [
-                "curl",
-                "-x",
-                f"socks5h://127.0.0.1:{port}",
-                "-m",
-                "6",
-                "-s",
-                "-o",
-                "/dev/null",
-                "-w",
-                "%{http_code} %{time_total}",
-                "https://www.gstatic.com/generate_204",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=9,
-        )
-        parts = r.stdout.split()
-        if r.returncode == 0 and len(parts) == 2 and parts[0] == "204":
-            return (float(parts[1]), link)
+        if not wait_port(port):
+            return None
+        # Cloudflare trace: тот же запрос даёт и страну выходного IP (loc=NL),
+        # и пинг. 4 запроса в одном соединении: первый прогревает туннель
+        # (TCP+TLS+REALITY), остальные меряют чистый RTT через сервер.
+        body, times = curl_proxy(port, "https://www.cloudflare.com/cdn-cgi/trace", repeat=4)
+        if len(times) < 3:
+            return None
+        m = re.search(r"^loc=([A-Z]{2})", body, re.M)
+        country = m.group(1) if m else "??"
+        ping_ms = statistics.median(times[1:]) * 1000
+        return (ping_ms, country, link)
     except Exception:
-        pass
+        return None
     finally:
         p.terminate()
         try:
@@ -197,7 +231,12 @@ def check_worker(args):
             p.kill()
         if os.path.exists(cfg_file):
             os.remove(cfg_file)
-    return None
+
+
+def rename(link, country, ping_ms):
+    base = link.split("#", 1)[0]
+    flag = FLAGS.get(country, "🌐")
+    return f"{base}#{quote(f'{flag} {country} {ping_ms:.0f}ms')}"
 
 
 def main():
@@ -222,27 +261,48 @@ def main():
                 links.append(line)
 
     print("Найдено уникальных ключей:", len(links))
+    random.shuffle(links)  # чтобы не проверять всегда одни и те же первые ключи
 
     good = []
     batch = list(enumerate(links[:MAX_CHECK]))
-
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as executor:
         for res in executor.map(check_worker, batch):
             if res is not None:
-                t, l = res
-                good.append((t, l))
-                tag = unquote(l.split("#", 1)[-1]) if "#" in l else "no-tag"
-                print(f"OK {t*1000:.0f}ms | {tag[:35]}")
+                good.append(res)
+                print(f"OK {res[0]:.0f}ms {res[1]}")
 
     good.sort(key=lambda x: x[0])
-    best = [l for t, l in good[:TOP_N] if t * 1000 <= MAX_MS]
-    
-    payload = "\n".join(best)
+    fast = [g for g in good if g[0] <= MAX_MS]
+    print(f"Рабочих: {len(good)}, из них <= {MAX_MS}ms: {len(fast)}")
+
+    best, used = [], set()
+    # 1) обязательные: лучший сервер из каждой нужной страны
+    for cc in REQUIRED:
+        cand = [g for g in fast if g[1] == cc]
+        if cand:
+            best.append(cand[0])
+            used.add(cand[0][2])
+        else:
+            print(f"ВНИМАНИЕ: нет рабочего сервера {cc} с пингом <= {MAX_MS}ms")
+    # 2) остальные лучшие по пингу
+    for g in fast:
+        if len([b for b in best if b[1] not in REQUIRED]) >= EXTRA_N:
+            break
+        if g[2] not in used:
+            best.append(g)
+            used.add(g[2])
+
+    if not best:
+        print("Ничего не найдено — оставляю прошлый sub.txt без изменений")
+        return
+
+    best.sort(key=lambda x: x[0])
+    payload = "\n".join(rename(l, c, t) for t, c, l in best)
     with open("sub.txt", "w", encoding="utf-8") as f:
         f.write(base64.b64encode(payload.encode()).decode())
-    
-    print(f"Рабочих найдено: {len(good)}. Сохранено лучших: {len(best)}")
+    print("Сохранено:", ", ".join(f"{c} {t:.0f}ms" for t, c, _ in best))
 
 
 if __name__ == "__main__":
     main()
+    
