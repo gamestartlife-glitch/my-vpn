@@ -27,9 +27,9 @@ MAX_MS = 400       # максимальный пинг в мс
 REQUIRED = ["NL", "DE"]  # обязательные страны (Нидерланды, Германия)
 EXCLUDE = {"US"}   # страны, которые не нужны (с раннера GitHub они кажутся быстрыми)
 MAX_TOTAL = None   # лимит серверов в подписке; None = без лимита, брать все быстрые
-RECHECK_ROUNDS = 2  # сколько раз перепроверять отобранные серверы (0 = выключить)
+RECHECK_ROUNDS = 0  # сколько раз перепроверять отобранные серверы (0 = выключить)
 RECHECK_DELAY = 20  # пауза перед каждой перепроверкой, сек
-PREFER_RU_SNI = True   # серверы с русским SNI (.ru и т.п.) идут в списке первыми
+PREFER_RU_SNI = False   # серверы с русским SNI (.ru и т.п.) идут в списке первыми
 ONLY_RU_SNI = False    # True = в подписку только серверы с русским SNI (меньше, но чаще рабочие)
 RU_SNI_WORDS = ("yandex", "vk.com", "vkontakte", "mail.ru", "sber", "gosuslugi", "avito",
                 "ozon", "wildberries", "2gis", "rutube", "kinopoisk", "okcdn", "userapi")
