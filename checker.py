@@ -27,12 +27,8 @@ MAX_MS = 400       # максимальный пинг в мс
 REQUIRED = ["NL", "DE"]  # обязательные страны (Нидерланды, Германия)
 EXCLUDE = {"US"}   # страны, которые не нужны (с раннера GitHub они кажутся быстрыми)
 MAX_TOTAL = None   # лимит серверов в подписке; None = без лимита, брать все быстрые
-RECHECK_ROUNDS = 0  # сколько раз перепроверять отобранные серверы (0 = выключить)
+RECHECK_ROUNDS = 2  # сколько раз перепроверять отобранные серверы (0 = выключить)
 RECHECK_DELAY = 20  # пауза перед каждой перепроверкой, сек
-PREFER_RU_SNI = False   # серверы с русским SNI (.ru и т.п.) идут в списке первыми
-ONLY_RU_SNI = False    # True = в подписку только серверы с русским SNI (меньше, но чаще рабочие)
-RU_SNI_WORDS = ("yandex", "vk.com", "vkontakte", "mail.ru", "sber", "gosuslugi", "avito",
-                "ozon", "wildberries", "2gis", "rutube", "kinopoisk", "okcdn", "userapi")
 
 def flag_of(cc):
     """Флаг-эмодзи для любого двухбуквенного кода страны (NL -> 🇳🇱); для '??' — глобус."""
@@ -245,21 +241,6 @@ def check_worker(args):
             os.remove(cfg_file)
 
 
-def ru_sni(link):
-    """True, если SNI/host сервера — русский домен (.ru, .su, .рф) или известный российский сервис."""
-    try:
-        q = parse_qs(urlparse(link).query)
-        name = (q.get("sni") or q.get("host") or [""])[0].lower().strip(".")
-    except Exception:
-        return False
-    return bool(name) and (name.endswith((".ru", ".su", ".рф", ".xn--p1ai"))
-                           or any(w in name for w in RU_SNI_WORDS))
-
-
-def sort_key(g):
-    return (not ru_sni(g[2]) if PREFER_RU_SNI else False, g[0])
-
-
 def rename(link, country, ping_ms):
     base = link.split("#", 1)[0]
     return f"{base}#{quote(f'{flag_of(country)} {country} {ping_ms:.0f}ms')}"
@@ -332,20 +313,9 @@ def main():
                 print(f"ВНИМАНИЕ: нет стабильного сервера {cc}, взят лучший из первой проверки")
             else:
                 print(f"ВНИМАНИЕ: нет рабочего сервера {cc} с пингом <= {MAX_MS}ms")
+    fast.sort(key=lambda x: x[0])
 
-    if ONLY_RU_SNI:
-        ru = [g for g in fast if ru_sni(g[2])]
-        print(f"С русским SNI: {len(ru)} из {len(fast)}")
-        for cc in REQUIRED:  # обязательные страны не теряем
-            if not any(g[1] == cc for g in ru):
-                spare = [g for g in fast if g[1] == cc]
-                if spare:
-                    ru.append(spare[0])
-                    print(f"ВНИМАНИЕ: нет {cc} с русским SNI, взят лучший обычный")
-        fast = ru
-    fast.sort(key=sort_key)
-
-    best = fast  # без исключённых стран; русский SNI первым (если включено), дальше по пингу
+    best = fast  # уже отсортированы по пингу, все быстрые без исключённых стран
     if MAX_TOTAL:
         # при лимите обязательные страны всегда попадают в подписку
         must = [next(g for g in fast if g[1] == cc) for cc in REQUIRED
@@ -357,7 +327,7 @@ def main():
         print("Ничего не найдено — оставляю прошлый sub.txt без изменений")
         return
 
-    best.sort(key=sort_key)
+    best.sort(key=lambda x: x[0])
     payload = "\n".join(rename(l, c, t) for t, c, l in best)
     with open("sub.txt", "w", encoding="utf-8") as f:
         f.write(base64.b64encode(payload.encode()).decode())
@@ -366,4 +336,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
+        
