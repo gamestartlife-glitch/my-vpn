@@ -13,14 +13,19 @@ import urllib.request
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 SOURCES = [
-    "https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/githubmirror/clean/vless.txt",
+    # kort0881 — путь изменился: файл теперь лежит в data/
     "https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/output/vless.txt",
-    "https://raw.githubusercontent.com/mahdi-ashtari1380/V2rayz/main/V2ray-VLESS/TLS",
-    "https://raw.githubusercontent.com/yebekhe/TelegramV2rayCollector/main/sub/normal/vless",
-    "https://raw.githubusercontent.com/Epodonios/v2ray-configs/main/All_Configs_Sub.txt",
+    "https://raw.githubusercontent.com/kort0881/vpn-vless-configs-russia/main/data/githubmirror/clean/vless.txt",
+    # igareck — список специально для России (режим обычных блокировок)
+    "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt",
+    # крупные общие списки, обновляются каждый час
+    "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vless.txt",
+    "https://raw.githubusercontent.com/Danialsamadi/v2go/main/AllConfigsSub.txt",
+    # новый проект автора TelegramV2rayCollector
+    "https://raw.githubusercontent.com/itsyebekhe/Simorgh/main/subscriptions/normal/vless",
 ]
 
-MAX_CHECK = 1500   # сколько ключей проверять максимум
+MAX_CHECK = 3000   # сколько ключей проверять за запуск (случайная выборка)
 WORKERS = 30
 BASE_PORT = 20800
 MAX_MS = 400       # максимальный пинг в мс
@@ -268,7 +273,10 @@ def recheck(cands):
 def main():
     links, seen = [], set()
     for s in SOURCES:
-        for line in fetch(s).splitlines():
+        text = fetch(s)
+        n_src = sum(1 for x in text.splitlines() if clean(x).startswith("vless://"))
+        print(f"Источник: {n_src:6d} ключей  {s.split('githubusercontent.com/')[-1]}")
+        for line in text.splitlines():
             line = clean(line)
             if not line.startswith("vless://"):
                 continue
@@ -336,4 +344,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-        
+            
